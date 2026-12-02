@@ -170,10 +170,14 @@ impl Transcript {
                 }
             }
             "session.step.started" => {
+                // Official packages/core/src/session/message-updater.ts uses dispatch time on retries too.
+                let started = d["started"].as_i64().unwrap_or_else(|| d["eventCreated"].as_i64().unwrap_or(now));
                 let (model, agent) = (model_of(&d["model"]), d["agent"].as_str().filter(|a| !a.is_empty()).map(str::to_owned));
                 match self.assistant(&mid) {
                     // A retried step starts again under its own id.
                     Some(a) => {
+                        a.created = started;
+                        a.completed = None;
                         a.retry = None;
                         a.error = None;
                         a.failure = None;
@@ -182,16 +186,17 @@ impl Transcript {
                         a.model = model.or(a.model.take());
                         a.agent = agent.or(a.agent.take());
                     }
-                    None => self.messages.push(Message::Assistant(Assistant { id: mid, created: now, model, agent, ..Default::default() })),
+                    None => self.messages.push(Message::Assistant(Assistant { id: mid, created: started, model, agent, ..Default::default() })),
                 }
             }
             "session.step.first-token" => {
                 let Some(a) = self.assistant(&mid) else { return false };
-                a.first_token = Some(now);
+                // Match packages/core/src/session/message-updater.ts: event time, not receive time.
+                a.first_token = Some(d["eventCreated"].as_i64().unwrap_or(now));
             }
             "session.step.streamed" => {
                 let Some(a) = self.assistant(&mid) else { return false };
-                a.streamed = Some(now);
+                a.streamed = Some(d["eventCreated"].as_i64().unwrap_or(now));
             }
             "session.retry.scheduled" => {
                 let Some(a) = self.assistant(&mid) else { return false };
@@ -337,7 +342,7 @@ impl Transcript {
             }
             "session.step.ended" | "session.step.failed" => {
                 let Some(a) = self.assistant(&mid) else { return false };
-                a.completed = Some(now);
+                a.completed = Some(d["eventCreated"].as_i64().unwrap_or(now));
                 a.cost = d["cost"].as_f64().unwrap_or(a.cost);
                 if d["tokens"].is_object() {
                     a.tokens = Some(Tokens::parse(&d["tokens"]));
