@@ -160,8 +160,6 @@ pub struct Item {
     pub latest: bool,
     /// Whether this row's section heads or follows inside the Console OpenCode group (`opencode#66848`).
     pub workspace: Option<WorkspaceRole>,
-    /// Optional workspace disambiguation badge when a managed provider is also connected directly.
-    pub workspace_badge: Option<String>,
 }
 
 impl Item {
@@ -234,6 +232,22 @@ fn wall_ms() -> i64 {
 }
 
 impl Pickers {
+    /// Swaps every server-scoped catalog field (models, providers, integrations, limits, pricing,
+    /// config, and agents) between two server halves without copying.
+    pub fn swap_server_catalog(&mut self, other: &mut Self) {
+        use std::mem::swap;
+        swap(&mut self.models, &mut other.models);
+        swap(&mut self.providers, &mut other.providers);
+        swap(&mut self.provider_order, &mut other.provider_order);
+        swap(&mut self.provider_integrations, &mut other.provider_integrations);
+        swap(&mut self.configured, &mut other.configured);
+        swap(&mut self.limits, &mut other.limits);
+        swap(&mut self.input_costs, &mut other.input_costs);
+        swap(&mut self.paid, &mut other.paid);
+        swap(&mut self.agents, &mut other.agents);
+        swap(&mut self.agent_models, &mut other.agent_models);
+    }
+
     /// Records that this client sent `switchModel` for `session` to `model`
     /// (`packages/app/src/composer/submit.ts` `switched`).
     pub fn note_switched(&mut self, session: &str, model: ModelRef) {
@@ -256,12 +270,16 @@ impl Pickers {
     }
 
     /// A session need not name its agent, so a pick and the server's confirmation compare
-    /// through the same default.
-    pub fn effective_agent<'a>(&'a self, agent: &'a str) -> &'a str {
+    /// through the same default (`packages/app/src/providers/models/selection.tsx:425-430`,
+    /// `packages/app/src/providers/models/agent.ts:5-7`). The server puts the configured
+    /// `default_agent` first in `/api/agent` (`packages/core/src/agent.ts:53-70`), falling back
+    /// to `build` and then the first selectable primary agent; when the agent picker is hidden,
+    /// `build` is preferred when available.
+    pub fn effective_agent<'a>(&'a self, agent: &'a str, show_agent: bool) -> &'a str {
         if !agent.is_empty() {
             return agent;
         }
-        if self.agents.iter().any(|a| a == "build") {
+        if !show_agent && self.agents.iter().any(|a| a == "build") {
             return "build";
         }
         self.agents.first().map_or("build", String::as_str)
@@ -317,33 +335,10 @@ impl Pickers {
         }
     }
 
-    /// Console workspace provider ids detected across all listed models' providers
-    /// (`packages/app/src/providers/catalog/console.ts` `consoleProviderGroup`,
-    /// `packages/app/src/providers/models/picker-sections.ts`). Computed over every listed model
-    /// so a search that hides `"opencode"` still keeps the workspace's providers together.
+    /// The OpenCode integration's provider ids, by id over every provider so a search that hides
+    /// `"opencode"` still keeps them together (`packages/app/src/providers/models/picker-sections.ts`).
     pub(crate) fn console_provider_ids(&self) -> HashSet<String> {
-        let mut by_id: HashMap<&str, &str> = HashMap::new();
-        for m in self.models.iter().filter(|m| m.speed.is_none()) {
-            by_id.entry(m.provider.as_str()).or_insert(m.group.as_str());
-        }
-        let Some(root_name) = by_id.get("opencode").copied() else {
-            return HashSet::new();
-        };
-        if self.provider_integrations.get("opencode").map(String::as_str) != Some("opencode") {
-            return HashSet::new();
-        }
-        let Some(workspace) = root_name.strip_suffix(" / OpenCode").map(str::trim).filter(|w| !w.is_empty()) else {
-            return HashSet::new();
-        };
-        let prefix = format!("{workspace} / ");
-        by_id
-            .into_iter()
-            .filter(|(id, name)| {
-                self.provider_integrations.get(*id).map(String::as_str) == Some("opencode")
-                    && name.starts_with(&prefix)
-            })
-            .map(|(id, _)| id.to_owned())
-            .collect()
+        workspace::console_provider_group(self).map(|g| g.provider_ids).unwrap_or_default()
     }
 
     /// The server's `/api/model` and `/api/agent` lists: variants are `{ id }` objects there.

@@ -231,6 +231,16 @@ impl crate::Settings {
         self.smooth_timeline.unwrap_or(false)
     }
 
+    /// Experimental › High-readability timeline: calibrated contrast, prose measure, and tuned typography.
+    pub fn readability(&self) -> bool {
+        self.readability.unwrap_or(false)
+    }
+
+    /// Experimental › Snooze tabs: a tab's menu offers Snooze (off by default).
+    pub fn snooze_tabs(&self) -> bool {
+        self.snooze_tabs.unwrap_or(false)
+    }
+
     pub fn new_code_mode_timeline(&self) -> bool {
         self.new_code_mode_timeline.unwrap_or(false)
     }

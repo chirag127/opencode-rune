@@ -264,7 +264,7 @@ pub fn mcp_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
     let id = format!("tool-{}", c.id);
     let called = opencode_i18n::t!("ui.timeline.codemode.called");
     let title = if d.busy() {
-        crate::working::shimmer(s, p, called, UI, 0.0).key("title")
+        crate::working::shimmer(s, p, called, UI).key("title")
     } else {
         text(called).key("title").font(UI).color(p.muted)
     };
@@ -334,7 +334,7 @@ pub fn mcp_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
             .focus_default(p)
             .hover_group_focus()
             .hover_motion(HOVER_FADE, HOVER_FADE)
-            .on_press_tx(crate::disclosure::set::<S>(k, d.open(), id));
+            .on_press_tx(crate::disclosure::set::<S>(k, super::default_open(s, c), id));
     }
     let actions: Vec<El> = super::source_execute_code_action(s, p, cx.session, c)
         .into_iter()
@@ -484,7 +484,7 @@ pub fn codemode_search_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) 
     let query = field(c.input, "query").map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
     let label = opencode_i18n::t!("ui.timeline.codemode.searchedTools");
     let title = if d.busy() {
-        crate::working::shimmer(s, p, label, UI, 0.0).key("title")
+        crate::working::shimmer(s, p, label, UI).key("title")
     } else {
         text(label).key("title").font(UI).color(p.muted)
     };

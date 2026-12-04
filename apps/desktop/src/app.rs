@@ -265,6 +265,7 @@ impl App {
 
     /// Back to Home, dropping a session that was still opening.
     pub(crate) fn go_home(&mut self, tx: &mut Tx) {
+        crate::shell::view::sidebar::archived::close(self);
         let arrived = self.route != Route::Home;
         if arrived {
             *self.gestures.home_return_tab = self.current_tab();
@@ -332,7 +333,7 @@ impl App {
         let v: Value = serde_json::from_str(src).unwrap_or_else(|e| panic!("fixture JSON: {e}"));
         self.composer_ext.pickers.load(&v);
         self.kernel.slots.get_mut(&crate::mentions::MENTIONS).load(&v);
-        self.kernel.slots.get_mut(&crate::add_menu::ADD_MENU).slash.commands = slash::commands(&v["commands"]);
+        self.kernel.slots.get_mut(&crate::add_menu::ADD_MENU).slash.load_fixture(slash::commands(&v["commands"]));
         *self.fixture_run.base_ms = v["now"].as_i64().unwrap_or(0);
         *self.now_ms = *self.fixture_run.base_ms;
         *self.projects = opencode_kit::model::parse_projects(&v["projects"]);
@@ -421,6 +422,8 @@ impl App {
         crate::background_notice::sync_keep_running(self.settings.keep_service_running);
         *self.layout = layout_state::Shell::at_rest(self.settings.effective_tab_layout());
         tabs::pins::restore(self);
+        tabs::snooze::restore(self);
+        crate::shell::navigation::groups::restore(self);
         tabs::navigation_switch::restore(self);
         view::sidebar::recent_view::restore(self);
         self.load_open_in();
@@ -550,7 +553,7 @@ impl App {
     }
 
     pub fn session(&self, id: &str) -> Option<&SessionInfo> {
-        if self.sessions.len() >= 512 {
+        if self.sessions.len() >= session_catalog::THRESHOLD {
             return self
                 .kernel
                 .slots
@@ -653,6 +656,7 @@ impl App {
     /// or the open session's or draft's project. On Home and in Settings that's Home's project,
     /// else the last used or the first the server lists, and with neither it does nothing.
     pub fn new_session(&mut self, tx: &mut Tx) {
+        crate::shell::view::sidebar::archived::close(self);
         let home = self.settings_open() || self.route == Route::Home;
         if self.project_navigation() && home {
             return view::home::browse::start(self, tx);

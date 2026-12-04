@@ -103,6 +103,9 @@ pub enum Fold {
 pub struct Display {
     pub phase: Phase,
     pub fold: Fold,
+    /// A body the reader is closing still folds shut: it stays mounted under its row's clip
+    /// until the fold lands, then it drops.
+    pub shutting: bool,
 }
 
 impl Display {
@@ -116,8 +119,13 @@ impl Display {
             ToolStatus::Completed => Phase::Completed,
             ToolStatus::Error => Phase::Errored,
         };
-        let fold = if opens && crate::disclosure::is_open(s, &key(c.id), default_open(s, c)) { Fold::Expanded } else { Fold::Collapsed };
-        Display { phase, fold }
+        let disclosure = key(c.id);
+        let open = opens && crate::disclosure::is_open(s, &disclosure, default_open(s, c));
+        // A body springing shut stays mounted under its row's clip until the fold lands, so it
+        // slides away with the height rather than vanishing from the frame the press lands in.
+        let shutting = opens && !open && crate::disclosure::is_shutting(s, &disclosure);
+        let fold = if open { Fold::Expanded } else { Fold::Collapsed };
+        Display { phase, fold, shutting }
     }
 
     /// Still being written or running: its title shimmers.
@@ -127,6 +135,11 @@ impl Display {
 
     pub fn open(self) -> bool {
         self.fold == Fold::Expanded
+    }
+
+    /// Whether what it opened draws now: open, or folding shut under its row's clip.
+    pub fn mounted(self) -> bool {
+        self.open() || self.shutting
     }
 }
 
@@ -288,7 +301,8 @@ pub fn cached<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, calls: &[Call], build: i
 
 fn cached_with<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, calls: &[Call], after_changes: bool, build: impl FnOnce() -> El) -> El {
     let Some(first) = calls.first() else { return col() };
-    if !s.reduced_motion() && calls.iter().any(|c| busy(c.status, cx.live)) {
+    // Busy tool shimmers stay animated under reduced motion (`opencode#67976`).
+    if calls.iter().any(|c| busy(c.status, cx.live)) {
         return build();
     }
     let mut h = std::hash::DefaultHasher::new();
@@ -308,12 +322,10 @@ fn cached_with<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, calls: &[Call], after_c
         }
         // The output the host read from the call's shell (`console::follow`).
         console::follow(c, |_| false).and_then(|(id, _)| s.shell_output(id)).map(str::len).hash(&mut h);
-        // Each part of it the reader touched, and how: one shut where it opens by default reads
-        // apart from one never touched.
-        let own = key(c.id);
-        let mut touched: Vec<(&String, bool)> = s.expanded().touched().filter(|(k, _)| k.starts_with(&own)).collect();
-        touched.sort_by(|a, b| a.0.cmp(b.0));
-        touched.hash(&mut h);
+        // Each part of it the reader touched, and how it stands: open, shut or folding shut
+        // read apart from one another, and from one never touched (a shut that opens by default
+        // must rebuild as shut the moment its fold lands, or its console never unmounts).
+        s.expanded().stamp(&key(c.id)).hash(&mut h);
         copied.iter().filter(|k| k.contains(c.id)).for_each(|k| k.hash(&mut h));
     }
     // The memo keys its root with its own id, so the row keeps its keys one level down.
@@ -485,7 +497,7 @@ pub fn trigger<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call, d: Display, t
             .hover_group_focus()
             // The arrow fades in under the pointer (`collapsible.css:26-29`).
             .hover_motion(HOVER_FADE, HOVER_FADE)
-            .on_press_tx(crate::disclosure::set::<S>(k, d.open(), id));
+            .on_press_tx(crate::disclosure::set::<S>(k, default_open(s, c), id));
     }
     let code_act = source_execute_code_action(s, p, cx.session, c);
     let host = s.tool_row_action(p, cx.session, c);
@@ -503,7 +515,7 @@ pub fn trigger<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call, d: Display, t
 
 fn title<S: TimelineHost>(s: &S, p: &Pal, t: &str, font: rune::TextStyle, d: Display) -> El {
     if d.busy() {
-        return crate::working::shimmer(s, p, t, font, 0.0).key("title");
+        return crate::working::shimmer(s, p, t, font).key("title");
     }
     text(t.to_owned()).key("title").font(font).color(p.muted)
 }
@@ -543,7 +555,14 @@ pub fn body(content: El, rail: bool, gap: f32) -> El {
 /// the hover group its buttons follow.
 pub fn disclosure<S: TimelineHost>(s: &S, line: El, d: Display, content: impl FnOnce() -> El) -> El {
     let c = col().w_full().hover_group_focus().child(line);
-    if d.open() { c.child(crate::disclosure::reveal(s.knobs(), content())) } else { c }
+    if !d.mounted() {
+        return c;
+    }
+    let body = crate::disclosure::reveal(s.knobs(), content());
+    // Shutting, the body's height drops on the press frame so the row springs at once, while
+    // what it showed stays painted under the row's clip until the fold lands. The wrapper is
+    // there open and shut alike, so the body never remounts on its way out.
+    c.child(crate::disclosure::body_slot(body, d.shutting))
 }
 
 /// The call's text result: what it streams while running, else what it returned.

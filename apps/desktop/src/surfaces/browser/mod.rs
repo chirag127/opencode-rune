@@ -116,13 +116,10 @@ mod web {
         }
 
         pub fn sync_visible_browser_tabs(&mut self) {}
-
+        pub(crate) fn note_closing_browser_tab_viewport(&self, _: crate::panels::SessionPane, _: u64) {}
         pub fn set_browser_window_minimized(&mut self, _: bool) {}
-
         pub fn close_browser_tabs_for_session(&mut self, _: &str) {}
-
         pub fn hibernate_browser_tabs_for_session(&mut self, _: &str) {}
-
         pub fn hibernate_orphaned_browser_tabs(&mut self) {}
     }
 }
@@ -144,7 +141,7 @@ mod native {
 
     /// One DevTools call in flight for a plugin or MCP tool.
     pub struct PendingDevtools {
-        pub done: rune_luau::Completer,
+        pub done: rune_psychoscript::Completer,
         pub deadline: Instant,
         pub tab_id: u64,
         pub is_dialog: bool,
@@ -161,7 +158,7 @@ mod native {
         pub cookies: super::cookie_import::CookieJobs,
         /// Each other browser's icon and the browsers' list for Settings > Browser, read off the UI thread (`app_icons`).
         pub app_icons: super::app_icons::AppIcons,
-        /// Last observed Luau store version for `plugin.browser/rune.sitePermissions`.
+        /// Last observed plugin store version for `plugin.browser/rune.sitePermissions`.
         pub site_permissions_version: u64,
         /// Async preview proxy errors `(tab_id, binding_generation, code)` (e.g. artifact 404).
         pub preview_errors: Option<(

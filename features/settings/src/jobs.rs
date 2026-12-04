@@ -107,6 +107,7 @@ pub enum SettingsRequest {
     InspectWorktree {
         attempt: u64,
         directory: String,
+        project_worktree: String,
         active: Option<String>,
         linked: bool,
     },
@@ -409,8 +410,8 @@ pub fn execute_request(srv: &Server, request: SettingsRequest) -> SettingsReply 
             let failed = srv.write("PATCH", "/api/experimental/config", Some(body)).err();
             SettingsReply::TitleModelSaved { key, previous, failed }
         }
-        SettingsRequest::InspectWorktree { attempt, directory, active, linked } => {
-            let inspection = worktrees::inspect_on_server(srv, &directory, active.as_deref(), linked);
+        SettingsRequest::InspectWorktree { attempt, directory, project_worktree, active, linked } => {
+            let inspection = worktrees::inspect_on_server(srv, &directory, &project_worktree, active.as_deref(), linked);
             SettingsReply::WorktreeInspected { attempt, inspection }
         }
         SettingsRequest::DeleteWorktree { attempt, target, force, active, linked } => {
@@ -419,20 +420,17 @@ pub fn execute_request(srv: &Server, request: SettingsRequest) -> SettingsReply 
             let blocked = if force {
                 None
             } else {
-                match worktrees::inspect_on_server(srv, &target.directory, active.as_deref(), linked) {
-                    Some(i) if i.active || i.linked || i.dirty => Some(Skip::Blocked(i)),
+                match worktrees::inspect_on_server(srv, &target.directory, &target.project_worktree, active.as_deref(), linked) {
+                    Some(i) if i.active || i.linked || i.dirty || i.unchecked => Some(Skip::Blocked(i)),
                     Some(_) => None,
                     None => Some(Skip::Failed(None)),
                 }
             };
             let result = match blocked {
                 Some(reason) => Err(reason),
-                None => {
-                    let body = json!({ "projectID": target.project, "directory": target.directory, "force": force });
-                    srv.write("DELETE", "/api/worktree", Some(body))
-                        .map(|_| ())
-                        .map_err(|e| Skip::Failed(Some(e.to_string())))
-                }
+                None => srv
+                    .remove_worktree_force(&target.project, &target.directory, force)
+                    .map_err(|e| Skip::Failed(Some(format_wire_error(&e)))),
             };
             SettingsReply::WorktreeDeleted { attempt, target, result }
         }
@@ -582,6 +580,8 @@ pub fn apply_reply(host: &mut dyn SettingsHost, reply: SettingsReply, tx: &mut T
                 tx.instant();
                 host.settings_pages_mut().servers.shells.entry(key).or_default().current = previous;
                 host.toast_failed_wire(t!("common.requestFailed").into(), &e);
+            } else {
+                host.on_server_shell_changed(&key);
             }
         }
         SettingsReply::TitleModelLoaded { key, current } => {
